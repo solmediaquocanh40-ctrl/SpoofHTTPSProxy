@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Điều khiển Proxy HTTPS Rewrite</string>
+			<key>footerText</key>
+			<string>Chạy độc lập ngoài tiến trình app (không inject vào Techcombank nên không gây văng). Khi bật, tự động gán Wi-Fi Proxy sang 127.0.0.1:8899.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.vn.spoofhttpsproxy</string>
+			<key>key</key>
+			<string>enabled</string>
+			<key>label</key>
+			<string>Bật Proxy HTTPS Rewrite</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Phiên bản iOS trên gói tin mạng</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>18.3</string>
+			<key>defaults</key>
+			<string>com.vn.spoofhttpsproxy</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>targetVersion</string>
+			<key>label</key>
+			<string>Phiên bản giả lập</string>
+			<key>validTitles</key>
+			<array>
+				<string>iOS 17.3 (21D50)</string>
+				<string>iOS 17.5 (21F79)</string>
+				<string>iOS 17.7 (21H16)</string>
+				<string>iOS 18.0 (22A3354)</string>
+				<string>iOS 18.1 (22B83)</string>
+				<string>iOS 18.2 (22C152)</string>
+				<string>iOS 18.3 (22D63 - Khuyên dùng)</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>17.3</string>
+				<string>17.5</string>
+				<string>17.7</string>
+				<string>18.0</string>
+				<string>18.1</string>
+				<string>18.2</string>
+				<string>18.3</string>
+			</array>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Chứng chỉ Root CA (Cài 1 lần duy nhất)</string>
+			<key>footerText</key>
+			<string>Sau khi bấm tải hồ sơ về Cài đặt, hãy vào Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng chỉ và bật tin cậy cho SpoofHTTPSProxy Root CA.</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>installCAProfileAction:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Tải hồ sơ chứng chỉ Root CA</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>regenerateCAAction:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Tạo lại chứng chỉ Root CA mới</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Phạm vi giải mã HTTPS</string>
+			<key>footerText</key>
+			<string>Mặc định chỉ giải mã các domain Techcombank và Firebase Remote Config để tránh ảnh hưởng ứng dụng khác.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.vn.spoofhttpsproxy</string>
+			<key>key</key>
+			<string>mitmAll</string>
+			<key>label</key>
+			<string>Giải mã toàn bộ lưu lượng HTTPS</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string>techcombank.com.vn,firebaseio.com,googleapis.com,app-measurement.com</string>
+			<key>defaults</key>
+			<string>com.vn.spoofhttpsproxy</string>
+			<key>key</key>
+			<string>domains</string>
+			<key>label</key>
+			<string>Domain</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Nhật ký hoạt động Proxy</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>viewProxyLogAction:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Xem Log Proxy trực tiếp</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>copyProxyLogAction:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Copy toàn bộ Log Proxy</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>clearProxyLogAction:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Xóa Log Proxy</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Proxy Rewrite iOS 18</string>
+</dict>
+</plist>
