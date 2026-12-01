@@ -1,0 +1,38 @@
+name: Build SpoofHTTPSProxy Rootless DEB
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ldid & openssl
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid openssl@3
+
+      - name: Setup Theos & Patched iOS SDKs
+        run: |
+          git clone --depth=1 --recursive https://github.com/theos/theos.git "$HOME/theos"
+          rm -rf "$HOME/theos/sdks"
+          git clone --depth=1 https://github.com/theos/sdks.git "$HOME/theos/sdks"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+
+      - name: Build Rootless DEB
+        run: |
+          SDK_DIR=$(ls -d "$HOME/theos/sdks"/iPhoneOS*.sdk | sort -V | tail -n 1)
+          SDK_VER=$(basename "$SDK_DIR" | sed -E 's/iPhoneOS([0-9.]+)\.sdk/\1/')
+          echo "Using Patched SDK: $SDK_DIR (version $SDK_VER)"
+          make clean package FINALPACKAGE=1 TARGET="iphone:clang:${SDK_VER}:15.0"
+          ls -lh packages/
+
+      - name: Upload DEB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpoofHTTPSProxy-Rootless-DEB
+          path: packages/*.deb
