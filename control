@@ -1,6 +1,6 @@
 Package: com.vn.spoofhttpsproxy
 Name: SpoofHTTPSProxy
-Version: 1.0.0
+Version: 1.0.1
 Architecture: iphoneos-arm64
 Description: Proxy HTTPS Rewrite doc lap ngoai app (khong inject dylib vao app ngan hang), bat tat gon trong Cai dat kem xuat chung chi Root CA.
 Maintainer: Developer

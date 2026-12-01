@@ -2,14 +2,18 @@
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <Security/Security.h>
 #import <sys/socket.h>
+#import <sys/wait.h>
 #import <netinet/in.h>
 #import <arpa/inet.h>
 #import <unistd.h>
 #import <fcntl.h>
 #import <signal.h>
+#import <spawn.h>
 #import <dlfcn.h>
 
-#define DAEMON_VERSION @"1.0.0"
+extern char **environ;
+
+#define DAEMON_VERSION @"1.0.1"
 #define PROXY_PORT 8899
 #define ROOTLESS_PREFS_PATH @"/var/jb/var/mobile/Library/Preferences/com.vn.spoofhttpsproxy.plist"
 #define CERT_STORAGE_DIR @"/var/jb/var/mobile/Library/Preferences/SpoofHTTPSProxyCerts"
@@ -35,7 +39,7 @@ static dispatch_queue_t gLogQueue = nil;
 static NSMutableDictionary<NSString *, NSString *> *gHostCertCache = nil;
 static NSLock *gCertLock = nil;
 
-// Dynamic OpenSSL bindings (tự tìm libssl/libcrypto trong /var/jb/usr/lib hoặc /usr/lib)
+// Dynamic OpenSSL bindings
 typedef struct ssl_ctx_st SSL_CTX;
 typedef struct ssl_st SSL;
 typedef struct ssl_method_st SSL_METHOD;
@@ -167,17 +171,33 @@ static NSDictionary *VersionProfileMap(void) {
     };
 }
 
-static void RunShellCommand(NSString *bin, NSArray<NSString *> *args) {
-    if (!bin) return;
-    NSTask *task = [[NSTask alloc] init];
-    task.launchPath = bin;
-    task.arguments = args;
-    @try {
-        [task launch];
-        [task waitUntilExit];
-    } @catch (NSException *ex) {
-        WriteProxyLog([NSString stringWithFormat:@"Loi chay lenh %@: %@", bin, ex.reason]);
+// Dùng posix_spawn thay cho NSTask (vốn không có trong iOS SDK)
+static int RunShellCommand(NSString *bin, NSArray<NSString *> *args) {
+    if (!bin) return -1;
+    NSUInteger count = args.count;
+    char **argv = (char **)calloc(count + 2, sizeof(char *));
+    if (!argv) return -1;
+
+    argv[0] = strdup([bin UTF8String]);
+    for (NSUInteger i = 0; i < count; i++) {
+        argv[i + 1] = strdup([args[i] UTF8String]);
     }
+    argv[count + 1] = NULL;
+
+    pid_t pid = 0;
+    int status = -1;
+    int spawnErr = posix_spawn(&pid, [bin UTF8String], NULL, NULL, argv, environ);
+    if (spawnErr == 0) {
+        waitpid(pid, &status, 0);
+    } else {
+        WriteProxyLog([NSString stringWithFormat:@"Loi posix_spawn %@: %d", bin, spawnErr]);
+    }
+
+    for (NSUInteger i = 0; i <= count; i++) {
+        if (argv[i]) free(argv[i]);
+    }
+    free(argv);
+    return status;
 }
 
 static void GenerateMobileConfigFromPEM(void) {
@@ -310,47 +330,85 @@ static BOOL EnsureLeafCertForHost(NSString *host, NSString **outCertPath, NSStri
 }
 
 // ============================================================================
-// TỰ ĐỘNG CẤU HÌNH HTTP/HTTPS PROXY CHO TẤT CẢ INTERFACE WI-FI QUA SYSTEMCONFIGURATION
+// TỰ ĐỘNG CẤU HÌNH HTTP/HTTPS PROXY CHO WI-FI QUA SYSTEMCONFIGURATION (DLSYM)
 // ============================================================================
+typedef const struct __SCPreferences *SOS_SCPreferencesRef;
+typedef const struct __SCNetworkSet *SOS_SCNetworkSetRef;
+typedef const struct __SCNetworkService *SOS_SCNetworkServiceRef;
+typedef const struct __SCNetworkInterface *SOS_SCNetworkInterfaceRef;
+typedef const struct __SCNetworkProtocol *SOS_SCNetworkProtocolRef;
+
 static void ApplySystemWiFiProxy(BOOL enable) {
-    SCPreferencesRef prefs = SCPreferencesCreate(kCFAllocatorDefault, CFSTR("SpoofHTTPSProxy"), NULL);
-    if (!prefs) {
-        WriteProxyLog(@"Loi: Khong mo duoc SCPreferences.");
+    void *scHandle = dlopen("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", RTLD_LAZY);
+    if (!scHandle) {
+        WriteProxyLog(@"Loi: Khong mo duoc SystemConfiguration.framework");
         return;
     }
 
-    if (!SCPreferencesLock(prefs, true)) {
+    SOS_SCPreferencesRef (*fn_SCPreferencesCreate)(CFAllocatorRef, CFStringRef, CFStringRef) = dlsym(scHandle, "SCPreferencesCreate");
+    Boolean (*fn_SCPreferencesLock)(SOS_SCPreferencesRef, Boolean) = dlsym(scHandle, "SCPreferencesLock");
+    Boolean (*fn_SCPreferencesCommitChanges)(SOS_SCPreferencesRef) = dlsym(scHandle, "SCPreferencesCommitChanges");
+    Boolean (*fn_SCPreferencesApplyChanges)(SOS_SCPreferencesRef) = dlsym(scHandle, "SCPreferencesApplyChanges");
+    Boolean (*fn_SCPreferencesUnlock)(SOS_SCPreferencesRef) = dlsym(scHandle, "SCPreferencesUnlock");
+
+    SOS_SCNetworkSetRef (*fn_SCNetworkSetCopyCurrent)(SOS_SCPreferencesRef) = dlsym(scHandle, "SCNetworkSetCopyCurrent");
+    CFArrayRef (*fn_SCNetworkSetCopyServices)(SOS_SCNetworkSetRef) = dlsym(scHandle, "SCNetworkSetCopyServices");
+    SOS_SCNetworkInterfaceRef (*fn_SCNetworkServiceGetInterface)(SOS_SCNetworkServiceRef) = dlsym(scHandle, "SCNetworkServiceGetInterface");
+    CFStringRef (*fn_SCNetworkInterfaceGetInterfaceType)(SOS_SCNetworkInterfaceRef) = dlsym(scHandle, "SCNetworkInterfaceGetInterfaceType");
+    SOS_SCNetworkProtocolRef (*fn_SCNetworkServiceCopyProtocol)(SOS_SCNetworkServiceRef, CFStringRef) = dlsym(scHandle, "SCNetworkServiceCopyProtocol");
+    Boolean (*fn_SCNetworkProtocolSetConfiguration)(SOS_SCNetworkProtocolRef, CFDictionaryRef) = dlsym(scHandle, "SCNetworkProtocolSetConfiguration");
+
+    CFStringRef *symIEEE80211 = (CFStringRef *)dlsym(scHandle, "kSCNetworkInterfaceTypeIEEE80211");
+    CFStringRef *symProtoProxies = (CFStringRef *)dlsym(scHandle, "kSCNetworkProtocolTypeProxies");
+
+    if (!fn_SCPreferencesCreate || !fn_SCPreferencesLock || !fn_SCNetworkSetCopyCurrent ||
+        !fn_SCNetworkSetCopyServices || !fn_SCNetworkServiceGetInterface || !fn_SCNetworkInterfaceGetInterfaceType ||
+        !fn_SCNetworkServiceCopyProtocol || !fn_SCNetworkProtocolSetConfiguration) {
+        WriteProxyLog(@"Loi: Thieu symbol trong SystemConfiguration.");
+        return;
+    }
+
+    CFStringRef kWiFiType = (symIEEE80211 && *symIEEE80211) ? *symIEEE80211 : CFSTR("IEEE80211");
+    CFStringRef kProxyProto = (symProtoProxies && *symProtoProxies) ? *symProtoProxies : CFSTR("Proxies");
+
+    SOS_SCPreferencesRef prefs = fn_SCPreferencesCreate(kCFAllocatorDefault, CFSTR("SpoofHTTPSProxy"), NULL);
+    if (!prefs) {
+        WriteProxyLog(@"Loi: SCPreferencesCreate tra ve NULL.");
+        return;
+    }
+
+    if (!fn_SCPreferencesLock(prefs, true)) {
         CFRelease(prefs);
         WriteProxyLog(@"Loi: Khong khoa duoc SCPreferences.");
         return;
     }
 
-    SCNetworkSetRef currentSet = SCNetworkSetCopyCurrent(prefs);
+    SOS_SCNetworkSetRef currentSet = fn_SCNetworkSetCopyCurrent(prefs);
     if (currentSet) {
-        CFArrayRef services = SCNetworkSetCopyServices(currentSet);
+        CFArrayRef services = fn_SCNetworkSetCopyServices(currentSet);
         if (services) {
             CFIndex count = CFArrayGetCount(services);
             for (CFIndex i = 0; i < count; i++) {
-                SCNetworkServiceRef service = (SCNetworkServiceRef)CFArrayGetValueAtIndex(services, i);
-                SCNetworkInterfaceRef iface = SCNetworkServiceGetInterface(service);
+                SOS_SCNetworkServiceRef service = (SOS_SCNetworkServiceRef)CFArrayGetValueAtIndex(services, i);
+                SOS_SCNetworkInterfaceRef iface = fn_SCNetworkServiceGetInterface(service);
                 if (!iface) continue;
-                CFStringRef ifType = SCNetworkInterfaceGetInterfaceType(iface);
-                if (ifType && CFEqual(ifType, kSCNetworkInterfaceTypeIEEE80211)) {
-                    SCNetworkProtocolRef proxyProto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies);
+                CFStringRef ifType = fn_SCNetworkInterfaceGetInterfaceType(iface);
+                if (ifType && CFEqual(ifType, kWiFiType)) {
+                    SOS_SCNetworkProtocolRef proxyProto = fn_SCNetworkServiceCopyProtocol(service, kProxyProto);
                     if (proxyProto) {
                         NSMutableDictionary *dict = [NSMutableDictionary dictionary];
                         if (enable) {
-                            dict[(NSString *)kCFNetworkProxiesHTTPEnable] = @1;
-                            dict[(NSString *)kCFNetworkProxiesHTTPProxy] = @"127.0.0.1";
-                            dict[(NSString *)kCFNetworkProxiesHTTPPort] = @(PROXY_PORT);
-                            dict[(NSString *)kCFNetworkProxiesHTTPSEnable] = @1;
-                            dict[(NSString *)kCFNetworkProxiesHTTPSProxy] = @"127.0.0.1";
-                            dict[(NSString *)kCFNetworkProxiesHTTPSPort] = @(PROXY_PORT);
+                            dict[@"HTTPEnable"] = @1;
+                            dict[@"HTTPProxy"] = @"127.0.0.1";
+                            dict[@"HTTPPort"] = @(PROXY_PORT);
+                            dict[@"HTTPSEnable"] = @1;
+                            dict[@"HTTPSProxy"] = @"127.0.0.1";
+                            dict[@"HTTPSPort"] = @(PROXY_PORT);
                         } else {
-                            dict[(NSString *)kCFNetworkProxiesHTTPEnable] = @0;
-                            dict[(NSString *)kCFNetworkProxiesHTTPSEnable] = @0;
+                            dict[@"HTTPEnable"] = @0;
+                            dict[@"HTTPSEnable"] = @0;
                         }
-                        SCNetworkProtocolSetConfiguration(proxyProto, (__bridge CFDictionaryRef)dict);
+                        fn_SCNetworkProtocolSetConfiguration(proxyProto, (__bridge CFDictionaryRef)dict);
                         CFRelease(proxyProto);
                     }
                 }
@@ -360,9 +418,9 @@ static void ApplySystemWiFiProxy(BOOL enable) {
         CFRelease(currentSet);
     }
 
-    SCPreferencesCommitChanges(prefs);
-    SCPreferencesApplyChanges(prefs);
-    SCPreferencesUnlock(prefs);
+    if (fn_SCPreferencesCommitChanges) fn_SCPreferencesCommitChanges(prefs);
+    if (fn_SCPreferencesApplyChanges) fn_SCPreferencesApplyChanges(prefs);
+    fn_SCPreferencesUnlock(prefs);
     CFRelease(prefs);
 
     WriteProxyLog(enable ? @"Da BAT Wi-Fi Proxy -> 127.0.0.1:8899" : @"Da TAT Wi-Fi Proxy (tra ve mac dinh)");
@@ -439,7 +497,6 @@ static NSData *RewritePayloadData(NSData *rawData, NSString *host, BOOL isReques
     NSMutableString *newHead = [headStr mutableCopy];
     BOOL modified = NO;
 
-    // Ép tắt nén gzip/br trên request để server trả plaintext cho bộ rewrite đọc/sửa body
     if (isRequest) {
         NSRegularExpression *rxAE = [NSRegularExpression regularExpressionWithPattern:@"(?im)^Accept-Encoding:.*\r?$" options:0 error:nil];
         NSUInteger n = [rxAE replaceMatchesInString:newHead options:0 range:NSMakeRange(0, newHead.length) withTemplate:@"Accept-Encoding: identity"];
@@ -488,7 +545,6 @@ static NSData *RewritePayloadData(NSData *rawData, NSString *host, BOOL isReques
             bodyChanged = YES;
         }
 
-        // Nếu response JSON trả về cờ min_ios_version = 17.3, hạ xuống 15.0
         if (!isRequest && [newBody containsString:@"17.3"]) {
             [newBody replaceOccurrencesOfString:@"17.3" withString:@"15.0" options:0 range:NSMakeRange(0, newBody.length)];
             bodyChanged = YES;
@@ -689,7 +745,6 @@ static void HandleClientConnection(int clientFD) {
 "];
     NSString *firstLine = lines.firstObject ?: @"";
 
-    // Phục vụ tải trực tiếp hồ sơ cài đặt Root CA qua trình duyệt Safari: http://127.0.0.1:8899/ca
     if ([firstLine hasPrefix:@"GET /ca"]) {
         EnsureRootCAExists(NO);
         NSData *cfgData = [NSData dataWithContentsOfFile:MOBILECONFIG_PATH];
@@ -713,7 +768,6 @@ static void HandleClientConnection(int clientFD) {
         return;
     }
 
-    // Xử lý HTTPS CONNECT tunnel
     if ([firstLine hasPrefix:@"CONNECT "]) {
         NSArray<NSString *> *parts = [firstLine componentsSeparatedByString:@" "];
         if (parts.count >= 2) {
@@ -740,7 +794,6 @@ static void HandleClientConnection(int clientFD) {
         return;
     }
 
-    // Xử lý HTTP thuần
     NSString *hostHeader = nil;
     for (NSString *line in lines) {
         if ([[line lowercaseString] hasPrefix:@"host:"]) {

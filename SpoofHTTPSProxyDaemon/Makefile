@@ -9,6 +9,7 @@ TOOL_NAME = spoofhttpsproxyd
 spoofhttpsproxyd_FILES = main.m
 spoofhttpsproxyd_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 spoofhttpsproxyd_FRAMEWORKS = Foundation Security SystemConfiguration CFNetwork
+spoofhttpsproxyd_CODESIGN_FLAGS = -Sentitlements.plist
 spoofhttpsproxyd_INSTALL_PATH = /usr/bin
 
 include $(THEOS_MAKE_PATH)/tool.mk
