@@ -12,9 +12,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install ldid & openssl
+      - name: Install ldid
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid openssl@3
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install ldid
 
       - name: Setup Theos & Patched iOS SDKs
         run: |
