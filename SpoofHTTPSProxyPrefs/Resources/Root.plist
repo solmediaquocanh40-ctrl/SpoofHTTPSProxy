@@ -8,7 +8,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>Điều khiển Proxy HTTPS Rewrite (v1.0.1)</string>
+			<string>Điều khiển Proxy HTTPS Rewrite (v1.0.2)</string>
 			<key>footerText</key>
 			<string>Chạy độc lập ngoài tiến trình app (không inject vào Techcombank nên không gây văng). Khi bật, tự động gán Wi-Fi Proxy sang 127.0.0.1:8899.</string>
 		</dict>

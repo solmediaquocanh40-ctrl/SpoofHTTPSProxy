@@ -13,7 +13,7 @@
 
 extern char **environ;
 
-#define DAEMON_VERSION @"1.0.1"
+#define DAEMON_VERSION @"1.0.2"
 #define PROXY_PORT 8899
 #define ROOTLESS_PREFS_PATH @"/var/jb/var/mobile/Library/Preferences/com.vn.spoofhttpsproxy.plist"
 #define CERT_STORAGE_DIR @"/var/jb/var/mobile/Library/Preferences/SpoofHTTPSProxyCerts"
@@ -171,7 +171,6 @@ static NSDictionary *VersionProfileMap(void) {
     };
 }
 
-// Dùng posix_spawn thay cho NSTask (vốn không có trong iOS SDK)
 static int RunShellCommand(NSString *bin, NSArray<NSString *> *args) {
     if (!bin) return -1;
     NSUInteger count = args.count;
@@ -330,7 +329,7 @@ static BOOL EnsureLeafCertForHost(NSString *host, NSString **outCertPath, NSStri
 }
 
 // ============================================================================
-// TỰ ĐỘNG CẤU HÌNH HTTP/HTTPS PROXY CHO WI-FI QUA SYSTEMCONFIGURATION (DLSYM)
+// TU DONG CAU HINH HTTP/HTTPS PROXY CHO WI-FI QUA SYSTEMCONFIGURATION (DLSYM)
 // ============================================================================
 typedef const struct __SCPreferences *SOS_SCPreferencesRef;
 typedef const struct __SCNetworkSet *SOS_SCNetworkSetRef;
@@ -475,14 +474,13 @@ static BOOL ShouldMitmHost(NSString *host) {
 }
 
 // ============================================================================
-// BỘ REWRITE PAYLOAD HTTP/HTTPS (HEADER + JSON BODY)
+// BO REWRITE PAYLOAD HTTP/HTTPS (HEADER + JSON BODY)
 // ============================================================================
 static NSData *RewritePayloadData(NSData *rawData, NSString *host, BOOL isRequest) {
     if (!rawData || rawData.length == 0) return rawData;
 
-    NSRange headerEnd = [rawData rangeOfData:[@"
-
-" dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0, rawData.length)];
+    NSData *sepData = [@"\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
+    NSRange headerEnd = [rawData rangeOfData:sepData options:0 range:NSMakeRange(0, rawData.length)];
     if (headerEnd.location == NSNotFound) return rawData;
 
     NSData *headData = [rawData subdataWithRange:NSMakeRange(0, headerEnd.location)];
@@ -498,7 +496,7 @@ static NSData *RewritePayloadData(NSData *rawData, NSString *host, BOOL isReques
     BOOL modified = NO;
 
     if (isRequest) {
-        NSRegularExpression *rxAE = [NSRegularExpression regularExpressionWithPattern:@"(?im)^Accept-Encoding:.*\r?$" options:0 error:nil];
+        NSRegularExpression *rxAE = [NSRegularExpression regularExpressionWithPattern:@"(?im)^Accept-Encoding:.*\\r?$" options:0 error:nil];
         NSUInteger n = [rxAE replaceMatchesInString:newHead options:0 range:NSMakeRange(0, newHead.length) withTemplate:@"Accept-Encoding: identity"];
         if (n > 0) modified = YES;
     }
@@ -516,12 +514,12 @@ static NSData *RewritePayloadData(NSData *rawData, NSString *host, BOOL isReques
         modified = YES;
     }
 
-    NSRegularExpression *rxDarwin = [NSRegularExpression regularExpressionWithPattern:@"Darwin/2[0-3]\.[0-9]+(\.[0-9]+)?" options:0 error:nil];
+    NSRegularExpression *rxDarwin = [NSRegularExpression regularExpressionWithPattern:@"Darwin/2[0-3]\\.[0-9]+(\\.[0-9]+)?" options:0 error:nil];
     if ([rxDarwin replaceMatchesInString:newHead options:0 range:NSMakeRange(0, newHead.length) withTemplate:[NSString stringWithFormat:@"Darwin/%@", gTargetDarwin]] > 0) {
         modified = YES;
     }
 
-    NSRegularExpression *rxCFNet = [NSRegularExpression regularExpressionWithPattern:@"CFNetwork/1[2-4][0-9]{2}(\.[0-9]+)*" options:0 error:nil];
+    NSRegularExpression *rxCFNet = [NSRegularExpression regularExpressionWithPattern:@"CFNetwork/1[2-4][0-9]{2}(\\.[0-9]+)*" options:0 error:nil];
     if ([rxCFNet replaceMatchesInString:newHead options:0 range:NSMakeRange(0, newHead.length) withTemplate:[NSString stringWithFormat:@"CFNetwork/%@", gTargetCFNet]] > 0) {
         modified = YES;
     }
@@ -553,7 +551,7 @@ static NSData *RewritePayloadData(NSData *rawData, NSString *host, BOOL isReques
         if (bodyChanged) {
             finalBody = [newBody dataUsingEncoding:NSUTF8StringEncoding];
             modified = YES;
-            NSRegularExpression *rxCL = [NSRegularExpression regularExpressionWithPattern:@"(?im)^Content-Length:\s*[0-9]+\r?$" options:0 error:nil];
+            NSRegularExpression *rxCL = [NSRegularExpression regularExpressionWithPattern:@"(?im)^Content-Length:\\s*[0-9]+\\r?$" options:0 error:nil];
             [rxCL replaceMatchesInString:newHead options:0 range:NSMakeRange(0, newHead.length) withTemplate:[NSString stringWithFormat:@"Content-Length: %lu", (unsigned long)finalBody.length]];
         }
     }
@@ -564,15 +562,13 @@ static NSData *RewritePayloadData(NSData *rawData, NSString *host, BOOL isReques
 
     NSMutableData *result = [NSMutableData data];
     [result appendData:[newHead dataUsingEncoding:NSUTF8StringEncoding]];
-    [result appendData:[@"
-
-" dataUsingEncoding:NSUTF8StringEncoding]];
+    [result appendData:sepData];
     [result appendData:finalBody];
     return result;
 }
 
 // ============================================================================
-// XỬ LÝ KẾT NỐI TCP / HTTP / HTTPS CONNECT + CỔNG TẢI CHỨNG CHỈ CA
+// XU LY KET NOI TCP / HTTP / HTTPS CONNECT + CONG TAI CHUNG CHI CA
 // ============================================================================
 static int ConnectToRemoteHost(NSString *host, int port) {
     CFHostRef cfHost = CFHostCreateWithName(kCFAllocatorDefault, (__bridge CFStringRef)host);
@@ -739,10 +735,9 @@ static void HandleClientConnection(int clientFD) {
         close(clientFD);
         return;
     }
-    headerBuf[n] = ' ';
+    headerBuf[n] = '\0';
     NSString *reqStr = [NSString stringWithUTF8String:headerBuf];
-    NSArray<NSString *> *lines = [reqStr componentsSeparatedByString:@"
-"];
+    NSArray<NSString *> *lines = [reqStr componentsSeparatedByString:@"\r\n"];
     NSString *firstLine = lines.firstObject ?: @"";
 
     if ([firstLine hasPrefix:@"GET /ca"]) {
@@ -750,17 +745,11 @@ static void HandleClientConnection(int clientFD) {
         NSData *cfgData = [NSData dataWithContentsOfFile:MOBILECONFIG_PATH];
         if (cfgData.length > 0) {
             NSString *respHead = [NSString stringWithFormat:
-                @"HTTP/1.1 200 OK
-"
-                @"Content-Type: application/x-apple-aspen-config
-"
-                @"Content-Disposition: attachment; filename="SpoofRootCA.mobileconfig"
-"
-                @"Content-Length: %lu
-"
-                @"Connection: close
-
-", (unsigned long)cfgData.length];
+                @"HTTP/1.1 200 OK\r\n"
+                @"Content-Type: application/x-apple-aspen-config\r\n"
+                @"Content-Disposition: attachment; filename=\"SpoofRootCA.mobileconfig\"\r\n"
+                @"Content-Length: %lu\r\n"
+                @"Connection: close\r\n\r\n", (unsigned long)cfgData.length];
             send(clientFD, [respHead UTF8String], strlen([respHead UTF8String]), 0);
             send(clientFD, cfgData.bytes, cfgData.length, 0);
         }
@@ -775,9 +764,7 @@ static void HandleClientConnection(int clientFD) {
             NSString *host = hp.firstObject;
             int port = (hp.count >= 2) ? [hp[1] intValue] : 443;
 
-            const char *okResp = "HTTP/1.1 200 Connection Established
-
-";
+            const char *okResp = "HTTP/1.1 200 Connection Established\r\n\r\n";
             send(clientFD, okResp, strlen(okResp), 0);
 
             if (ShouldMitmHost(host)) {
